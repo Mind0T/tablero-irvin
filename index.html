@@ -697,6 +697,13 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
 .pomo-donebtn.done { background: var(--bg-surface); border-color: var(--border-strong); color: var(--text-secondary); }
 .pomo-li.done .pomo-li-n { opacity: .6; }
 .pomo-li-ok { color: var(--p-nor); font-weight: 700; }
+.pomo-app { width: min(440px, 94vw); display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border-default); border-radius: var(--radius-md); background: var(--bg-surface); text-align: left; }
+.pomo-app-h { font: 700 11px/1 var(--font-display); letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); }
+.pomo-app-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--text-secondary); }
+.pomo-app-row select { flex: 0 1 58%; min-width: 0; font: 500 13px var(--font-body, inherit); color: var(--text-primary); background: var(--bg-input); border: 1px solid var(--border-default); border-radius: var(--radius-md); padding: 7px 8px; }
+.pomo-app-st { margin: 0; font-size: 12px; color: var(--text-muted); min-height: 15px; }
+.pomo-app-st.warn { color: var(--p-urg); }
+.pomo-app-btns { display: flex; gap: 8px; flex-wrap: wrap; }
 </style>
 </head>
 <body data-ambito="Desarrollo profesional">
@@ -780,6 +787,20 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
       <div class="pomo-dots" id="pomoDots" aria-hidden="true"></div>
       <div class="pomo-list" id="pomoList"></div>
       <button class="pomo-soundbtn" id="pomoSoundBtn" type="button" aria-pressed="true">🔊 Sonido</button>
+      <div class="pomo-app" id="pomoApp" hidden>
+        <div class="pomo-app-h">Avisos en este celular</div>
+        <label class="pomo-app-row"><span>Pomodoro</span>
+          <select id="appPomo"><option value="estudio">Bloques de estudio</option><option value="todo">Todos los bloques</option><option value="off">Apagado</option></select></label>
+        <label class="pomo-app-row"><span>Clases, rutina y citas</span>
+          <select id="appOtros"><option value="1">Avisar</option><option value="0">No avisar</option></select></label>
+        <label class="pomo-app-row"><span>Con el cel en silencio</span>
+          <select id="appLoud"><option value="0">Sin sonido</option><option value="1">Pomodoro suena igual</option></select></label>
+        <p class="pomo-app-st" id="appStatus"></p>
+        <div class="pomo-app-btns">
+          <button class="pomo-soundbtn" id="appTest" type="button">🔔 Probar</button>
+          <button class="pomo-soundbtn" id="appCfg" type="button">⚙️ Ajustes del cel</button>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -1266,6 +1287,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     state.notas = Array.isArray(res.notas) ? res.notas : [];
     setSync("", (MODE === "live" ? "Sincronizado · " : "Modo demo · ") + (res.serverTime || "").slice(11));
     render();
+    appSync();
   }
   function run(promise, okMsg) {
     state.busy++; setSync("busy", "Guardando…");
@@ -1408,7 +1430,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   var pomoPrev = null, pomoSound = store("irvin.pomoSound") !== "0", pomoAC = null, pomoCurBlock = null;
   function pomoAudio() { try { if (!pomoAC) pomoAC = new (window.AudioContext || window.webkitAudioContext)(); if (pomoAC.state === "suspended") pomoAC.resume(); } catch (e) {} return pomoAC; }
   function pomoBeep(kind) {
-    if (!pomoSound) return; var ac = pomoAudio(); if (!ac) return; var t0 = ac.currentTime;
+    if (!pomoSound || APP) return; var ac = pomoAudio(); if (!ac) return; var t0 = ac.currentTime;
     function tone(freq, start, dur, vol) {
       var o = ac.createOscillator(), g = ac.createGain(); o.type = "sine"; o.frequency.value = freq;
       g.gain.setValueAtTime(0.0001, t0 + start); g.gain.linearRampToValueAtTime(vol || 0.22, t0 + start + 0.02);
@@ -1535,6 +1557,111 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     pomoSound = !pomoSound; store("irvin.pomoSound", pomoSound ? "1" : "0"); pomoSyncSound();
     if (pomoSound) { pomoAudio(); pomoBeep("focus"); }
   });
+
+  /* ------------ App de Android: avisos nativos ------------
+     La app (carpeta android/) expone window.AndroidApp. Aquí se calcula, con los mismos datos del
+     calendario, todo lo que debe sonar en los próximos días; Android lo programa con alarmas y
+     lo muestra como notificación aunque la app esté cerrada o el cel bloqueado. */
+  var APP = (window.AndroidApp && typeof window.AndroidApp.setSchedule === "function") ? window.AndroidApp : null;
+  var APP_DIAS = 14;
+  var appCfg = { pomo: store("irvin.appPomo") || "estudio", otros: store("irvin.appOtros") || "1", loud: store("irvin.appLoud") || "0" };
+  var appSyncT = null, appLast = "";
+  function appAt(ymd, m) { var d = parseYMD(ymd); return new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, m).getTime(); }
+  /** Cambios de fase del Pomodoro de un día, minuto a minuto, con la misma regla que pomoTick. */
+  function appPomoDay(y, blocks, add) {
+    var prev = { sig: "idle" };
+    for (var m = 0; m <= 1440; m++) {
+      var cur = null, st = { sig: "idle" };
+      if (m < 1440) for (var i = 0; i < blocks.length; i++) if (m >= blocks[i].s && m < blocks[i].e) { cur = blocks[i]; break; }
+      if (cur) {
+        var el = m - cur.s, idx = Math.floor(el / POMO_CYCLE) + 1, w = el % POMO_CYCLE < POMO_WORK;
+        st = { sig: cur.s + "|" + cur.e + "|" + cur.title + "|" + (w ? "w" : "b") + "|" + idx, cur: cur, w: w, idx: idx };
+      }
+      if (st.sig !== prev.sig) {
+        if (cur) {
+          var tot = pomoTotal(cur.e - cur.s), base = cur.s + (st.idx - 1) * POMO_CYCLE;
+          var chg = Math.min(st.w ? base + POMO_WORK : base + POMO_CYCLE, cur.e), fin = chg >= cur.e;
+          if (st.w) add(appAt(y, m), "focus", "🍅 Enfócate · " + cur.title,
+                        "Pomodoro " + Math.min(st.idx, tot) + " de " + tot + " · " + (fin ? "termina a las " : "descanso a las ") + hm(chg), 0);
+          else add(appAt(y, m), "break", "☕ Descanso · " + (chg - m) + " min",
+                   (fin ? "Termina " + cur.title + " a las " : "Vuelves al enfoque a las ") + hm(chg), 0);
+        } else if (prev.cur) {
+          add(appAt(y, m), "end", "✓ Terminó " + prev.cur.title, "", 0);
+        }
+      }
+      prev = st;
+    }
+  }
+  /** Todo lo que debe avisar el celular en los próximos APP_DIAS días: [{at, kind, title, body}]. */
+  function appEvents() {
+    var raw = [], now = Date.now(), d0 = today0(), mode = appCfg.pomo, otros = appCfg.otros !== "0";
+    function add(t, kind, title, body, prio) { if (t > now) raw.push({ at: t, kind: kind, title: title, body: body || "", prio: prio }); }
+    function fija(y, x) {
+      var f = x.info || {};
+      if (f.aviso === "" || f.aviso == null || x.s == null) return;
+      var antes = +f.aviso || 0;
+      add(appAt(y, x.s - antes), "aviso", (antes ? "En " + antes + " min: " : "") + x.title,
+          (f.fin ? f.inicio + "–" + f.fin : f.inicio) + (f.lugar ? " · " + f.lugar : "") + (f.notas ? "\n" + f.notas : ""), 1);
+    }
+    for (var i = 0; i < APP_DIAS; i++) {
+      var y = ymdOf(addDays(d0, i)), dd = dayData(y);
+      var vivos = dd.timed.filter(function (b) { return b.s != null && b.e != null && b.e > b.s && !b.done; });
+      if (mode !== "off") appPomoDay(y, vivos.filter(function (b) { return mode === "todo" || b.kind === "plan"; }).sort(function (a, b) { return a.s - b.s; }), add);
+      if (!otros) continue;
+      vivos.forEach(function (x) {
+        if (x.kind === "class") add(appAt(y, x.s - 10), "aviso", "En 10 min: " + x.title, [x.sub, hm(x.s) + "–" + hm(x.e)].filter(Boolean).join(" · "), 1);
+        else if (/^fixed/.test(x.kind)) fija(y, x);
+        else if (x.kind === "plan" && mode === "off") add(appAt(y, x.s), "aviso", "Ahora: " + x.title, "Hasta las " + hm(x.e), 1);
+        else if (x.kind === "task") add(appAt(y, x.s - 60), "aviso", "En 1 h: " + x.title, x.sub, 1);
+      });
+      dd.marks.forEach(function (x) { if (!x.done) fija(y, x); });
+    }
+    add(appAt(ymdOf(addDays(d0, APP_DIAS - 1)), 9 * 60), "aviso", "Dame la Vida", "Abre el tablero para actualizar los avisos.", 2);
+    raw.sort(function (a, b) { return a.at - b.at || a.prio - b.prio; });
+    var out = [], byAt = {};
+    raw.forEach(function (e) {   // lo que cae en el mismo minuto llega en una sola notificación
+      var g = byAt[e.at];
+      if (!g) { g = byAt[e.at] = { at: e.at, kind: e.kind, title: e.title, body: e.body }; out.push(g); return; }
+      g.body = (g.body ? g.body + "\n" : "") + e.title + (e.body ? " · " + e.body : "");
+    });
+    return out.slice(0, 2000);
+  }
+  function appWhen(t) {
+    var d = new Date(t), dd = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - today0()) / 86400000);
+    var day = dd === 0 ? "hoy" : dd === 1 ? "mañana" : ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"][d.getDay()] + " " + d.getDate() + " " + MESES[d.getMonth()];
+    return day + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function appStatus(res) {
+    var el = $("appStatus"); if (!el || !APP) return;
+    var off = false; try { off = APP.notificationsEnabled && !APP.notificationsEnabled(); } catch (e) {}
+    if (off) { el.className = "pomo-app-st warn"; el.textContent = "Notificaciones apagadas · Ajustes del cel"; return; }
+    el.className = "pomo-app-st";
+    if (!res) { el.textContent = ""; return; }
+    el.textContent = res.count ? res.count + " avisos programados · próximo " + appWhen(res.next) : "Sin avisos programados";
+  }
+  var appRes = null;
+  function appSyncNow() {
+    if (!APP || MODE !== "live" || !loadedOnce) return;
+    var payload;
+    try { payload = JSON.stringify({ events: appEvents(), loud: appCfg.loud === "1" }); } catch (e) { return; }
+    if (payload === appLast) { appStatus(appRes); return; }
+    try { appRes = JSON.parse(APP.setSchedule(payload) || "null"); appLast = payload; } catch (e) { appRes = null; }
+    appStatus(appRes);
+  }
+  function appSync() { if (!APP) return; clearTimeout(appSyncT); appSyncT = setTimeout(appSyncNow, 300); }
+  if (APP) {
+    document.documentElement.classList.add("en-app");
+    if ($("pomoSoundBtn")) $("pomoSoundBtn").hidden = true;
+    $("pomoApp").hidden = false;
+    [["appPomo", "pomo", "irvin.appPomo"], ["appOtros", "otros", "irvin.appOtros"], ["appLoud", "loud", "irvin.appLoud"]].forEach(function (c) {
+      var sel = $(c[0]); sel.value = appCfg[c[1]];
+      sel.addEventListener("change", function () { appCfg[c[1]] = sel.value; store(c[2], sel.value); appSync(); });
+    });
+    $("appTest").addEventListener("click", function () { try { APP.test("focus"); } catch (e) {} });
+    $("appCfg").addEventListener("click", function () { try { APP.openSettings(); } catch (e) {} });
+    // La app llama esto al volver a primer plano: datos frescos y avisos reprogramados.
+    window.__appResume = function () { appLast = ""; if (loadedOnce && !state.busy) load(); else appStatus(appRes); };
+  }
 
   /* ------------ filtros plegables ------------ */
   var ICON_CHEV = '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg>';
@@ -2190,6 +2317,11 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   }
   function downloadIcs(t) {
     if (!calInfo(t)) return;
+    if (APP && APP.saveFile) {
+      var okIcs = false; try { okIcs = APP.saveFile((t.id || "asignacion") + ".ics", "text/calendar", icsText(t)); } catch (e) {}
+      toast(okIcs ? "Guardado en Descargas" : "No pude guardar el archivo de calendario.");
+      return;
+    }
     try {
       var blob = new Blob([icsText(t)], { type: "text/calendar;charset=utf-8" });
       var a = document.createElement("a");

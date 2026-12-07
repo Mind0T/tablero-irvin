@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application'
+}
+
+// En GitHub Actions el número de versión sube solo en cada compilación (así la APK nueva se instala encima).
+def codigo = (project.findProperty('versionCode') ?: '1').toString().toInteger()
+def firma = System.getenv('KEYSTORE_FILE')
+
+android {
+    namespace 'com.mind0t.damelavida'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.mind0t.damelavida'
+        minSdk 30
+        targetSdk 35
+        versionCode codigo
+        versionName "1.0." + codigo
+    }
+
+    signingConfigs {
+        if (firma) {
+            release {
+                storeFile file(firma)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias System.getenv('KEY_ALIAS')
+                keyPassword System.getenv('KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig firma ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}

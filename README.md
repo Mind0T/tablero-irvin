@@ -129,6 +129,19 @@ Colores: clases y deporte en azul, comidas en verde claro, medicamento en morado
 
 Funciones (▶ en el editor): **`probarRecordatorio`** manda un mensaje de prueba, **`verAvisosDeHoy`** lista en el registro lo que te llegaría hoy, **`instalarRecordatorios`** los activa y **`quitarRecordatorios`** los apaga.
 
+## App de Android
+
+La carpeta `android/` es una app (Samsung o cualquier Android 11+) que abre este mismo tablero y además **programa avisos en el celular**: suenan y salen como ventana emergente aunque la app esté cerrada o el cel bloqueado.
+
+- **Pomodoro**: «Enfócate» y «Descanso» en cada cambio de 25/5, con los mismos tonos del tablero (subiendo = enfoque, bajando = descanso). Por defecto solo en bloques de estudio (pestaña Plan); se cambia a todos los bloques o se apaga en la vista Pomodoro.
+- **Clases** 10 min antes, **Fijas** según su columna *Aviso (min antes)*, **tareas con hora** 1 h antes. Lo que cae a la misma hora llega junto.
+- Al abrir la app (o volver a ella) lee la hoja y reprograma los próximos 14 días. Sobrevive a reinicios del cel.
+- «Con el cel en silencio → Pomodoro suena igual» usa el volumen de alarma.
+
+**Instalar**: cada cambio en `android/` compila la APK en GitHub Actions y la publica en *Releases → apk* (`DameLaVida.apk`). Ábrela desde el celular, permite «Instalar apps desconocidas» para el navegador y, la primera vez, escribe la dirección del tablero (la de Vercel). Después: permitir notificaciones y, en *Ajustes del cel* (vista Pomodoro), poner la batería **sin restricciones**.
+
+**Firma**: el secreto del repo `ANDROID_KEYSTORE` (el `.jks` en base64) hace que todas las APK lleven la misma firma, así cada versión se instala encima. Sin él, cada compilación sale con una firma distinta y hay que desinstalar antes de actualizar.
+
 ## Desarrollo local
 
 ```bash

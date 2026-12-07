@@ -1,0 +1,74 @@
+name: APK de Android
+
+on:
+  push:
+    branches: [main, android-app]
+    paths:
+      - "android/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Misma firma en cada compilación = la APK nueva se instala encima de la anterior sin perder nada.
+      - name: Firma
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/firma.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/firma.jks" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Falta el secreto ANDROID_KEYSTORE: esta APK lleva una firma temporal y no se podrá actualizar encima."
+          fi
+
+      - name: Compilar
+        working-directory: android
+        env:
+          KEYSTORE_PASSWORD: damelavida
+          KEY_PASSWORD: damelavida
+          KEY_ALIAS: damelavida
+        run: |
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew assembleRelease -PversionCode=${{ github.run_number }} --no-daemon 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Errores de compilación
+        if: failure()
+        run: |
+          msg=$(grep -E "error:|e: |warning: \[|What went wrong|Could not|Execution failed|> |FAILURE" "$RUNNER_TEMP/build.log" | head -60 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=Gradle::$msg"
+
+      - name: Publicar la APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk DameLaVida.apk
+          gh release delete apk --yes --cleanup-tag || true
+          gh release create apk DameLaVida.apk \
+            --target "$GITHUB_SHA" \
+            --title "Dame la Vida · APK (compilación ${{ github.run_number }})" \
+            --notes "Descarga **DameLaVida.apk** desde el celular y ábrela para instalarla. Para actualizar, instala la nueva encima: no se borra nada."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DameLaVida-apk
+          path: DameLaVida.apk
