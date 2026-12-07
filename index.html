@@ -1299,6 +1299,78 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
       })
       .then(function (ok) { state.busy--; return ok; });
   }
+
+  /* ------------ cola de cambios ------------
+     Marcar hechos, módulos y pagos, y editar notas, se pinta al instante y se junta en una cola. Cuando pasan
+     10 s sin cambios nuevos, todo se manda a la hoja en orden. Cada cambio es «pon este valor» (no «invierte»),
+     así que repetirlo es inofensivo; por eso la cola también se guarda en el navegador por si lo cierras antes. */
+  var Q = { ops: [], timer: null, p: null, cur: null, passing: false, DELAY: 10000, KEY: "irvin.cola" };
+  function qPend() { return Q.ops.length > 0 || !!Q.p; }
+  function qSave() {
+    try { if (MODE === "live" && Q.ops.length) localStorage.setItem(Q.KEY, JSON.stringify(Q.ops)); else localStorage.removeItem(Q.KEY); } catch (e) {}
+  }
+  function qUi() {
+    if (!qPend()) return;
+    var n = Q.ops.length;
+    setSync("busy", Q.p ? "Guardando…" : n + (n === 1 ? " cambio" : " cambios") + " por guardar · toca aquí para guardar ya");
+  }
+  function qSchedule() { clearTimeout(Q.timer); Q.timer = setTimeout(qFlush, Q.DELAY); qUi(); }
+  /** Agrega un cambio. Si ya hay uno con la misma clave sin enviar, se queda solo el más nuevo. */
+  function qAdd(key, m, args) {
+    Q.ops = Q.ops.filter(function (o) { return o.k !== key || o === Q.cur; });
+    Q.ops.push({ k: key, m: m, a: args });
+    qSave(); qSchedule();
+  }
+  function qDrop(op) { var i = Q.ops.indexOf(op); if (i > -1) Q.ops.splice(i, 1); if (Q.cur === op) Q.cur = null; qSave(); }
+  /** Manda lo pendiente, uno por uno. Devuelve una promesa que termina cuando la cola quedó vacía (o falló). */
+  function qFlush() {
+    clearTimeout(Q.timer); Q.timer = null;
+    if (Q.p) return Q.p;
+    if (!Q.ops.length) return Promise.resolve(true);
+    var batch = Q.ops.slice(), last = null;
+    state.busy++; qUi();
+    function step(i) {
+      if (i >= batch.length) return Promise.resolve();
+      var op = batch[i];
+      if (Q.ops.indexOf(op) === -1) return step(i + 1);          // lo reemplazó uno más nuevo
+      var p; Q.cur = op; Q.passing = true;
+      try { p = api[op.m].apply(null, op.a); } catch (e) { p = Promise.reject(e); }
+      Q.passing = false;
+      return p.then(function (res) { last = res; qDrop(op); return step(i + 1); }, function (err) {
+        if (!err || !err.status || err.status >= 500 || err.status === 401 || err.needEditor) throw err;   // se queda en la cola
+        qDrop(op); toast("No se pudo guardar un cambio: " + err.message);                               // lo rechazó el servidor
+        return step(i + 1);
+      });
+    }
+    Q.p = step(0).then(function () {
+      Q.p = null; Q.cur = null; state.busy--;
+      if (Q.ops.length) qSchedule();
+      else if (last && !notaEditando() && !state.dragging) apply(last);
+      else setSync("", "Sincronizado");
+      return true;
+    }, function (err) {
+      Q.p = null; Q.cur = null; state.busy--;
+      if (err && err.status === 401) { showGate("Tu código ya no es válido. Escríbelo de nuevo."); return false; }
+      if (err && err.needEditor) { Q.ops = []; qSave(); setSync("", ""); openUnlock(); return load().then(function () { return false; }); }
+      setSync("error", "Sin conexión · reintentando…");
+      clearTimeout(Q.timer); Q.timer = setTimeout(qFlush, 15000);
+      return false;
+    });
+    return Q.p;
+  }
+  // Cualquier otra operación (crear, borrar, leer la hoja) espera a que lo pendiente llegue primero.
+  Object.keys(api).forEach(function (m) {
+    var f = api[m];
+    api[m] = function () {
+      var self = this, args = arguments;
+      if (Q.passing || !qPend()) return f.apply(self, args);
+      return qFlush().then(function () { return f.apply(self, args); });
+    };
+  });
+  $("sync").addEventListener("click", function () { if (qPend()) qFlush(); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden" && qPend() && !Q.p) qFlush(); });
+  window.addEventListener("pagehide", function () { if (qPend() && !Q.p) qFlush(); });
+
   var loadedOnce = false;
   function load() {
     setSync("busy", "Leyendo la hoja…");
@@ -1551,7 +1623,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     if (dn) delete state.hechosSet[k]; else state.hechosSet[k] = true;
     pomoCache.ymd = null; pomoListKey = ""; pomoTick();
     toast(dn ? "Desmarcada" : "¡Hecha! ✓");
-    run(api.toggleHecho(cur.clave, y, !dn));
+    qAdd("h|" + cur.clave + "|" + y, "toggleHecho", [cur.clave, y, !dn]);
   });
   if ($("pomoSoundBtn")) $("pomoSoundBtn").addEventListener("click", function () {
     pomoSound = !pomoSound; store("irvin.pomoSound", pomoSound ? "1" : "0"); pomoSyncSound();
@@ -2111,7 +2183,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
         if (done) delete state.hechosSet[k]; else state.hechosSet[k] = true;
         $("dlgFija").close(); render();
         toast(done ? "Desmarcada" : "¡Hecha! ✓");
-        run(api.toggleHecho(x.clave, x.ymd, !done));
+        qAdd("h|" + x.clave + "|" + x.ymd, "toggleHecho", [x.clave, x.ymd, !done]);
       };
       if (stLabel === "done") { st.hidden = false; st.textContent = "Hecha"; st.className = "pill done"; }
       else if (stLabel === "miss") { st.hidden = false; st.textContent = "Pendiente"; st.className = "pill miss"; }
@@ -2936,11 +3008,11 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     var mb = t.closest(".pgmod"); if (mb) {
       if (mb.dataset.pago) {
         var p = state.pagosJandy.filter(function (x) { return String(x.no) === mb.dataset.pago; })[0];
-        if (p) { var pag = /^pagad/i.test(p.estado); p.estado = pag ? "Pendiente" : "Pagado"; renderProg(); run(api.togglePagoJandy(p.no, !pag), pag ? "Pago marcado como pendiente" : "¡Pagado! ✓"); }
+        if (p) { var pag = /^pagad/i.test(p.estado); p.estado = pag ? "Pendiente" : "Pagado"; renderProg(); qAdd("p|" + p.no, "togglePagoJandy", [p.no, !pag]); toast(pag ? "Pago marcado como pendiente" : "¡Pagado! ✓"); }
         return;
       }
       var m = state.temario.filter(function (x) { return x.camino === mb.dataset.cam && x.modulo === mb.dataset.mod; })[0];
-      if (m) { m.hecho = !m.hecho; renderProg(); run(api.toggleModulo(m.camino, m.modulo, m.hecho)); } return;
+      if (m) { m.hecho = !m.hecho; renderProg(); qAdd("m|" + m.camino + "|" + m.modulo, "toggleModulo", [m.camino, m.modulo, m.hecho]); } return;
     }
     var tk = t.closest("a") ? null : t.closest("[data-task]"); if (tk && taskById(tk.dataset.task)) openForm(taskById(tk.dataset.task));
   });
@@ -3077,6 +3149,24 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     for (var k in patch) if (Object.prototype.hasOwnProperty.call(patch, k)) f[k] = patch[k];
     return f;
   }
+  /** Vuelve a pintar solo una nota (sin tocar las demás ni el teclado de la que se está escribiendo). */
+  function notaRepintar(id) {
+    var g = $("notasGrid"), el = g && g.querySelector('.nota[data-nota="' + id + '"]'), n = byNota(id);
+    if (!el || !n) return;
+    if (el.contains(document.activeElement) && notaEditando()) return;
+    var tmp = document.createElement("div"); tmp.innerHTML = notaHTML(n);
+    var nuevo = tmp.firstElementChild; if (!nuevo) return;
+    el.replaceWith(nuevo); ajustarNota(nuevo);
+  }
+  function notaLocalEstado(iid, estado) {   // igual que el servidor: «hecho» en una nota con destino la mueve
+    for (var i = 0; i < state.notas.length; i++) {
+      var n = state.notas[i], it = n.items.filter(function (x) { return x.id === iid; })[0]; if (!it) continue;
+      var dest = estado === "hecho" && n.moverA ? byNota(n.moverA) : null;
+      if (dest) { n.items = n.items.filter(function (x) { return x.id !== iid; }); it.estado = "hecho"; it.orden = dest.items.length + 1; dest.items.push(it); return true; }
+      it.estado = estado; return false;
+    }
+    return false;
+  }
   // ¿El foco está dentro de una nota que se está editando? (para no refrescar encima)
   function notaEditando() {
     var el = document.activeElement;
@@ -3162,7 +3252,9 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   var _notasRz; window.addEventListener("resize", function () { if (state.view !== "notas") return; clearTimeout(_notasRz); _notasRz = setTimeout(ajustarNotas, 200); });
   function notaSaveField(id, field, val) {
     var n = byNota(id); if (!n || n[field] === val) return;
-    var patch = {}; patch[field] = val; run(api.notaSave(notaFull(id, patch)), "");
+    n[field] = val;
+    qAdd("ns|" + id, "notaSave", [notaFull(id, {})]);
+    if (field === "cuerpo") setTimeout(function () { notaRepintar(id); }, 0);   // refresca los chips de links
   }
   $("btnNotaTexto").addEventListener("click", function () { if (!requireEditor()) return; run(api.notaSave({ tipo: "texto", titulo: "", color: "default" }), ""); });
   $("btnNotaCheck").addEventListener("click", function () { if (!requireEditor()) return; run(api.notaSave({ tipo: "checklist", titulo: "", color: "default" }), ""); });
@@ -3174,11 +3266,11 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
       if (more) { notaAltoPut(id, more.dataset.act === "expandir" ? -1 : NOTA_MAX); ajustarNota(art); return; }
       if (ev.target.closest(".nota-color")) { var pal = art.querySelector(".nota-palette"); if (pal) pal.hidden = !pal.hidden; return; }
       var sw = ev.target.closest(".nota-palette button");
-      if (sw) { if (!requireEditor()) return; run(api.notaSave(notaFull(id, { color: sw.dataset.color })), ""); return; }
+      if (sw) { if (!requireEditor()) return; var nc = byNota(id); if (nc) { nc.color = sw.dataset.color; qAdd("ns|" + id, "notaSave", [notaFull(id, {})]); notaRepintar(id); } return; }
       if (ev.target.closest(".nota-del")) { if (!requireEditor()) return; if (confirm("¿Borrar esta nota?")) run(api.notaDelete(id), "Nota borrada"); return; }
       var li = ev.target.closest(".nota-item"); if (!li) return; var iid = li.dataset.item;
-      if (ev.target.closest(".chk")) { if (!requireEditor()) return; var it = itemEnEstado(iid); run(api.notaItemEstado(iid, it && it.estado === "hecho" ? "pendiente" : "hecho"), ""); return; }
-      if (ev.target.closest(".curso")) { if (!requireEditor()) return; var it2 = itemEnEstado(iid); run(api.notaItemEstado(iid, it2 && it2.estado === "en_curso" ? "pendiente" : "en_curso"), ""); return; }
+      if (ev.target.closest(".chk")) { if (!requireEditor()) return; var it = itemEnEstado(iid), est = it && it.estado === "hecho" ? "pendiente" : "hecho"; if (!it) return; var movio = notaLocalEstado(iid, est); qAdd("ne|" + iid, "notaItemEstado", [iid, est]); if (movio) renderNotas(); else notaRepintar(id); return; }
+      if (ev.target.closest(".curso")) { if (!requireEditor()) return; var it2 = itemEnEstado(iid), est2 = it2 && it2.estado === "en_curso" ? "pendiente" : "en_curso"; if (!it2) return; notaLocalEstado(iid, est2); qAdd("ne|" + iid, "notaItemEstado", [iid, est2]); notaRepintar(id); return; }
       if (ev.target.closest(".it-del")) { if (!requireEditor()) return; run(api.notaItemDelete(iid), ""); return; }
     });
     grid.addEventListener("keydown", function (ev) {
@@ -3194,7 +3286,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
       else if (ev.target.classList.contains("nota-body")) notaSaveField(art.dataset.nota, "cuerpo", ev.target.value);
       else if (ev.target.classList.contains("it-text")) {
         var li = ev.target.closest(".nota-item"); var it = itemEnEstado(li.dataset.item);
-        if (it && it.texto !== ev.target.value) run(api.notaItemSave({ id: li.dataset.item, nota: art.dataset.nota, texto: ev.target.value }), "");
+        if (it && it.texto !== ev.target.value) { it.texto = ev.target.value; qAdd("ni|" + it.id, "notaItemSave", [{ id: it.id, nota: art.dataset.nota, texto: it.texto, estado: it.estado }]); }
       }
     });
     // Reordenar notas arrastrando por el asa (funciona con dedo y mouse)
@@ -3205,7 +3297,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
       var el = dragEl; dragEl = null;
       el.classList.remove("dragging"); el.style.pointerEvents = "";
       grid.classList.remove("reordenando");
-      if (moved) run(api.notaOrden(ordenIds()), "");
+      if (moved) { var oi = ordenIds(); oi.forEach(function (nid, i) { var nn = byNota(nid); if (nn) nn.orden = i + 1; }); qAdd("no", "notaOrden", [oi]); }
     }
     grid.addEventListener("pointerdown", function (ev) {
       var h = ev.target.closest(".nota-drag"); if (!h) return;
@@ -3266,7 +3358,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     function finItem() {
       if (!itEl) return; var li = itEl; itEl = null;
       li.classList.remove("dragging"); li.style.pointerEvents = "";
-      if (itMoved && itUl) { var ids = [].slice.call(itUl.querySelectorAll(".nota-item")).map(function (x) { return x.dataset.item; }); run(api.notaItemOrden(ids), ""); }
+      if (itMoved && itUl) { var ids = [].slice.call(itUl.querySelectorAll(".nota-item")).map(function (x) { return x.dataset.item; }); ids.forEach(function (iid, i) { var f = itemEnEstado(iid); if (f) f.orden = i + 1; }); var nid2 = itUl.closest(".nota"); qAdd("nio|" + (nid2 ? nid2.dataset.nota : ""), "notaItemOrden", [ids]); }
       itUl = null;
     }
     grid.addEventListener("pointerdown", function (ev) {
@@ -3301,14 +3393,18 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
 
   /* ------------ arranque + auto-actualización ------------ */
   document.body.setAttribute("data-ambito", state.ambito);
+  try {
+    var viejo = JSON.parse(localStorage.getItem(Q.KEY) || "[]");
+    if (MODE === "live" && Array.isArray(viejo)) viejo.forEach(function (o) { if (o && o.k && api[o.m]) Q.ops.push(o); });
+  } catch (e) {}
   load();
   setInterval(function () {
     if (MODE !== "live" || !loadedOnce || !$("gate").hidden) return;
-    if (!dlg.open && !dlgRecursos.open && !$("dlgFija").open && !state.dragging && !state.busy && !state.openPop && !notaEditando() && document.visibilityState === "visible") load();
+    if (!dlg.open && !dlgRecursos.open && !$("dlgFija").open && !state.dragging && !state.busy && !qPend() && !state.openPop && !notaEditando() && document.visibilityState === "visible") load();
   }, REFRESH_MS);
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState !== "visible" || MODE !== "live" || !loadedOnce || !$("gate").hidden) return;
-    if (!dlg.open && !dlgRecursos.open && !$("dlgFija").open && !state.dragging && !state.busy && !state.openPop && !notaEditando()) load();
+    if (!dlg.open && !dlgRecursos.open && !$("dlgFija").open && !state.dragging && !state.busy && !state.openPop && !notaEditando()) load();   // load() manda lo pendiente antes de leer
   });
 })();
 </script>
