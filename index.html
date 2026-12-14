@@ -527,7 +527,23 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   .clock { grid-column: 1 / -1; justify-items: start; text-align: left; grid-template-columns: auto 1fr; align-items: baseline; gap: 10px; }
   .clock b { font-size: 30px; }
 }
-@media (max-width: 900px) { .board { grid-template-columns: 1fr; } }
+.lane-tabs { display: none; }
+@media (max-width: 900px) {
+  .board { grid-template-columns: 1fr; }
+  .lane-tabs { display: grid; position: sticky; top: 8px; z-index: 6;
+    background: color-mix(in oklab, var(--bg-input) 90%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  .lane-tabs button { gap: 6px; }
+  .lane-tabs button::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--lane); flex-shrink: 0; }
+  .lane-tabs button b { font: 600 12px var(--font-display); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .lane-tabs button[aria-pressed="true"] b { color: var(--text-primary); }
+  .lane-tabs button[data-estado="To Do"] { --lane: var(--st-todo); }
+  .lane-tabs button[data-estado="Doing"] { --lane: var(--st-doing); }
+  .lane-tabs button[data-estado="Done"]  { --lane: var(--st-done); }
+  .board[data-solo="To Do"] .lane:not([data-estado="To Do"]),
+  .board[data-solo="Doing"] .lane:not([data-estado="Doing"]),
+  .board[data-solo="Done"] .lane:not([data-estado="Done"]) { display: none; }
+  .board[data-solo] .lane-head { display: none; }
+}
 @media (max-width: 560px) {
   header.top { padding: 18px; gap: 16px; }
   .logo { width: 42px; }
@@ -751,6 +767,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
         <button class="btn primary" id="btnNew" type="button">+ Nueva</button>
       </div>
     </div>
+    <div class="lane-tabs seg2" id="laneTabs" role="tablist" aria-label="Ver columna"></div>
     <main class="board" id="board"></main>
   </section>
 
@@ -1244,6 +1261,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   state.view = ["cal", "prog", "pomo", "notas"].indexOf(store("irvin.view")) > -1 ? store("irvin.view") : "board";
   state.calMode = store("irvin.calMode") || (window.innerWidth < 700 ? "day" : "week");
   if (["month", "week", "day"].indexOf(state.calMode) === -1) state.calMode = "week";
+  state.lane = ["To Do", "Doing", "Done"].indexOf(store("irvin.lane")) > -1 ? store("irvin.lane") : "To Do";
   accessCode = store("irvin.code") || "";
 
   function esc(s) {
@@ -1870,8 +1888,18 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
       '<div class="prog-bar"><span class="prog-elapsed" style="width:' + elapsedPct + '%"></span><span class="prog-done" style="width:' + hechoPct + '%"></span></div>' +
       '<div class="prog-txt"><b>' + p.done + "/" + p.total + '</b> hechas · ' + elapsedPct + '% transcurrido · ' + hechoPct + '% completado</div></div>';
   }
+  function renderLaneTabs(list) {
+    var tabs = $("laneTabs"); if (!tabs) return;
+    tabs.innerHTML = ESTADOS.map(function (e) {
+      var n = list.filter(function (t) { return t.estado === e; }).length;
+      return '<button type="button" role="tab" data-estado="' + e + '" aria-pressed="' + (state.lane === e) + '" aria-selected="' + (state.lane === e) + '">' +
+        ESTADO_LABEL[e] + ' <b>' + n + '</b></button>';
+    }).join("");
+  }
   function renderBoard() {
     var list = filtered();
+    $("board").dataset.solo = state.lane;
+    renderLaneTabs(list);
     $("board").innerHTML = ESTADOS.map(function (e) {
       var items = list.filter(function (t) { return t.estado === e; });
       return '<section class="lane" data-estado="' + e + '" aria-label="' + ESTADO_LABEL[e] + '">' +
@@ -3385,6 +3413,14 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   })();
 
   $("btnNew").addEventListener("click", function () { if (!requireEditor()) return; openForm(null); });
+  // Móvil: ver una sola columna (Por hacer / En curso / Hecho)
+  $("laneTabs").addEventListener("click", function (ev) {
+    var b = ev.target.closest("button[data-estado]"); if (!b || b.dataset.estado === state.lane) return;
+    state.lane = b.dataset.estado; store("irvin.lane", state.lane);
+    renderBoard();
+    var tabs = $("laneTabs"), top = tabs.getBoundingClientRect().top + window.scrollY - 8;
+    if (window.scrollY > top) window.scrollTo({ top: top, behavior: "smooth" });
+  });
   $("btnNew2").addEventListener("click", function () {
     if (!requireEditor()) return;
     openForm(null, state.calMode === "day" ? { fecha: ymdOf(state.calDate) } : null);
