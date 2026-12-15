@@ -245,9 +245,11 @@ h1 { margin: 0; font: 800 clamp(26px, 4vw, 40px)/1 var(--font-display); color: v
 .dhead.off, .dcol.off, .allday.off { background-color: var(--off-bg); }
 .corner { border-bottom: 1px solid var(--border-default); }
 .allday { border-left: 1px solid var(--border-default); border-bottom: 1px solid var(--border-default); padding: 4px; display: grid; gap: 3px; align-content: start; min-height: 30px; }
-.adlabel { font-size: 10px; color: var(--text-muted); padding: 8px 6px; border-bottom: 1px solid var(--border-default); text-align: right; cursor: pointer; user-select: none; display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
-.adlabel:hover { color: var(--text-secondary); }
-.adlabel .adcaret { font-size: 8px; line-height: 1; opacity: .75; }
+.adlabel { font-size: 10px; color: var(--text-muted); padding: 8px 5px; border-bottom: 1px solid var(--border-default); text-align: right; cursor: pointer; user-select: none; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; -webkit-tap-highlight-color: transparent; }
+.adlabel:hover, .adlabel:focus-visible { color: var(--text-secondary); outline: none; }
+.adlabel .adcaret { display: inline-flex; align-items: center; gap: 2px; font: 700 9px/1 var(--font-display); letter-spacing: .03em; padding: 3px 6px; border-radius: 999px; border: 1px solid var(--border-strong); color: var(--text-secondary); background: var(--bg-surface-2); transition: var(--transition-base); }
+.adlabel:hover .adcaret, .adlabel:focus-visible .adcaret { border-color: var(--text-secondary); color: var(--text-primary); }
+.tgrid.adcollapsed .adlabel .adcaret { color: var(--p-imp); border-color: var(--p-imp); background: var(--p-imp-bg); }
 .tgrid.adcollapsed .allday { max-height: var(--admax, 82px); overflow-y: auto; scrollbar-width: thin; }
 .tgrid.adcollapsed .allday::-webkit-scrollbar { width: 5px; }
 .tgrid.adcollapsed .allday::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
@@ -1266,7 +1268,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   state.view = ["cal", "prog", "pomo", "notas"].indexOf(store("irvin.view")) > -1 ? store("irvin.view") : "board";
   state.calMode = store("irvin.calMode") || (window.innerWidth < 700 ? "day" : "week");
   if (["month", "week", "day"].indexOf(state.calMode) === -1) state.calMode = "week";
-  state.adCollapsed = store("irvin.adCollapsed") === "1";
+  state.adCollapsed = store("irvin.adCollapsed") !== "0";
   state.lane = ["To Do", "Doing", "Done"].indexOf(store("irvin.lane")) > -1 ? store("irvin.lane") : "To Do";
   accessCode = store("irvin.code") || "";
 
@@ -2074,7 +2076,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
       html += '<div class="dhead' + (y === tdy ? " today" : "") + (dd.off ? " off" : "") + '" data-day="' + y + '"><div class="wd">' + DIAS_C[x.getDay()] +
         (dd.studyMin ? " · " + durTxt(dd.studyMin) : "") + '</div><div class="dn">' + x.getDate() + "</div></div>";
     });
-    html += '<div class="adlabel" id="adToggle" role="button" tabindex="0" aria-expanded="' + (!state.adCollapsed) + '" title="' + (state.adCollapsed ? "Desplegar la fila de todo el día" : "Plegar la fila de todo el día") + '"><span>Todo el día</span><span class="adcaret">' + (state.adCollapsed ? "▸" : "▾") + '</span></div>';
+    html += '<div class="adlabel" id="adToggle" role="button" tabindex="0" aria-expanded="' + (!state.adCollapsed) + '" title="' + (state.adCollapsed ? "Mostrar todos los eventos de todo el día" : "Plegar la fila de todo el día") + '"><span>Todo el día</span><span class="adcaret">' + (state.adCollapsed ? "▾ ver" : "▴ plegar") + '</span></div>';
     data.forEach(function (dd) { html += '<div class="allday' + (dd.off ? " off" : "") + '">' + dd.allDay.map(function (x) { return chipHTML(x, dd.ymd); }).join("") + "</div>"; });
     html += '<div class="hours" style="height:' + H + 'px">';
     for (var h = CAL_START + 1; h < CAL_END; h++) html += '<span style="top:' + ((h - CAL_START) * HP) + 'px">' + pad(h) + ":00</span>";
@@ -2130,7 +2132,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     }
     $("calBody").innerHTML = html + "</div>";
   }
-  function toggleAllDay() { state.adCollapsed = !state.adCollapsed; store("irvin.adCollapsed", state.adCollapsed ? "1" : ""); renderCal(); }
+  function toggleAllDay() { state.adCollapsed = !state.adCollapsed; store("irvin.adCollapsed", state.adCollapsed ? "1" : "0"); renderCal(); }
   $("calBody").addEventListener("click", function (ev) {
     if (ev.target.closest(".adlabel")) { toggleAllDay(); return; }
     var t = ev.target.closest("[data-task]");
