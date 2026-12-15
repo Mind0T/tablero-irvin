@@ -477,7 +477,7 @@ body[data-role="reader"] .notas-bar .btn { display: none; }
 .notas-grid.reordenando .nota { transition: transform .12s ease; }
 body[data-role="reader"] .nota-tools, body[data-role="reader"] .nota-additem, body[data-role="reader"] .curso, body[data-role="reader"] .it-del { display: none; }
 .nota-mig { font-size: 11px; color: var(--text-muted); margin: 2px 0 6px; }
-.nota-body { width: 100%; background: transparent; border: 0; color: var(--text-secondary); font: 400 14px/1.45 inherit; resize: vertical; min-height: 46px; padding: 2px 0; }
+.nota-body { width: 100%; background: transparent; border: 0; color: var(--text-secondary); font: 400 14px/1.45 inherit; resize: none; overflow: hidden; field-sizing: content; min-height: 46px; padding: 2px 0; display: block; }
 .nota-items { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .nota-item { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
 .chk { width: 20px; height: 20px; border: 1.6px solid var(--border-strong); display: grid; place-items: center; font-size: 12px; flex-shrink: 0; background: transparent; cursor: pointer; color: var(--text-primary); border-radius: 6px; }
@@ -3286,8 +3286,11 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   function notasAltoGet() { try { return JSON.parse(localStorage.getItem("irvin.notasAlto") || "{}") || {}; } catch (e) { return {}; } }
   function notasAltoSet(m) { try { localStorage.setItem("irvin.notasAlto", JSON.stringify(m)); } catch (e) {} }
   function notaAltoPut(id, v) { var m = notasAltoGet(); if (v == null) delete m[id]; else m[id] = v; notasAltoSet(m); }
+  function crecerTexto(ta) { ta.style.height = "auto"; ta.style.height = (ta.scrollHeight + 2) + "px"; }
   function ajustarNota(art) {
     var content = art.querySelector(".nota-content"); if (!content) return;
+    [].forEach.call(content.querySelectorAll(".nota-body"), crecerTexto);
+    if (art.contains(document.activeElement) && document.activeElement.classList.contains("nota-body")) { content.style.maxHeight = "none"; art.classList.remove("clamped"); return; }   // editando: se ve completa
     var alto = notasAltoGet()[art.dataset.nota]; // undefined = auto · -1 = expandida · número = px
     content.style.maxHeight = "none";
     var natural = content.scrollHeight;
@@ -3313,6 +3316,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     ajustarNotas();
     if (notasFocus) { var inp = grid.querySelector('.it-new[data-nota="' + notasFocus + '"]'); notasFocus = null; if (inp) inp.focus(); }
   }
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { if (state.view === "notas") ajustarNotas(); });
   var _notasRz; window.addEventListener("resize", function () { if (state.view !== "notas") return; clearTimeout(_notasRz); _notasRz = setTimeout(ajustarNotas, 200); });
   function notaSaveField(id, field, val) {
     var n = byNota(id); if (!n || n[field] === val) return;
@@ -3344,7 +3348,14 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
         notasFocus = ev.target.dataset.nota; ev.target.value = ""; run(api.notaItemSave({ nota: notasFocus, texto: val }), "");
       } else if (ev.target.classList.contains("nota-title") || ev.target.classList.contains("it-text")) { ev.preventDefault(); ev.target.blur(); }
     });
+    grid.addEventListener("focusin", function (ev) {
+      if (!ev.target.classList.contains("nota-body")) return;
+      var art = ev.target.closest(".nota"), c = art && art.querySelector(".nota-content"); if (!c) return;
+      c.style.maxHeight = "none"; art.classList.remove("clamped");
+    });
+    grid.addEventListener("input", function (ev) { if (ev.target.classList.contains("nota-body")) crecerTexto(ev.target); });
     grid.addEventListener("focusout", function (ev) {
+      if (ev.target.classList.contains("nota-body")) { var artB = ev.target.closest(".nota"); setTimeout(function () { if (artB && artB.isConnected && !artB.contains(document.activeElement)) ajustarNota(artB); }, 0); }
       if (state.role !== "editor") return; var art = ev.target.closest(".nota"); if (!art) return;
       if (ev.target.classList.contains("nota-title")) notaSaveField(art.dataset.nota, "titulo", ev.target.value);
       else if (ev.target.classList.contains("nota-body")) notaSaveField(art.dataset.nota, "cuerpo", ev.target.value);
