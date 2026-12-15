@@ -1310,6 +1310,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     document.body.setAttribute("data-role", state.role);
     state.notas = Array.isArray(res.notas) ? res.notas : [];
     setSync("", (MODE === "live" ? "Sincronizado · " : "Modo demo · ") + (res.serverTime || "").slice(11));
+    if (MODE === "live") { try { localStorage.setItem(BOARD_KEY, JSON.stringify(res)); } catch (e) {} }
     render();
     appSync();
   }
@@ -1397,18 +1398,31 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   window.addEventListener("pagehide", function () { if (qPend() && !Q.p) qFlush(); });
 
   var loadedOnce = false;
+  /* Abrir al instante: se guarda una copia de la última lectura de la hoja en el navegador y, al abrir,
+     se pinta esa copia mientras llega la versión fresca (que la reemplaza en cuanto termina de leerse). */
+  var BOARD_KEY = "irvin.board", shownCache = false;
+  function showCached() {
+    if (MODE !== "live") return false;
+    try {
+      var cb = JSON.parse(localStorage.getItem(BOARD_KEY) || "null");
+      if (!cb || !Array.isArray(cb.tasks)) return false;
+      showApp(); apply(cb); shownCache = true; return true;
+    } catch (e) { return false; }
+  }
   function load() {
-    setSync("busy", "Leyendo la hoja…");
+    setSync("busy", shownCache && !loadedOnce ? "Actualizando…" : "Leyendo la hoja…");
     return api.getBoard().then(function (res) {
       var first = !loadedOnce;
-      loadedOnce = true; showApp(); apply(res);
+      loadedOnce = true; showApp();
+      if (!qPend()) apply(res);       // si cambiaste algo mientras se leía, la cola lo manda y repinta al terminar
       if (first) openFromHash();
     }).catch(function (err) {
-      if (err.status === 401) { showGate(accessCode ? "Código incorrecto." : ""); return; }
+      if (err.status === 401) { try { localStorage.removeItem(BOARD_KEY); } catch (e) {} shownCache = false; showGate(accessCode ? "Código incorrecto." : ""); return; }
       var noBackend = !err.status || err.status === 404 || err.status === 405;
       var onVercel = /\.vercel\.app$/.test(location.hostname);
-      if (!loadedOnce && noBackend && !onVercel && MODE === "live") { MODE = "demo"; $("demoNote").hidden = false; return load(); }
-      showApp(); setSync("error", "Sin conexión con la hoja"); toast("No pude leer la hoja: " + err.message);
+      if (!loadedOnce && !shownCache && noBackend && !onVercel && MODE === "live") { MODE = "demo"; $("demoNote").hidden = false; return load(); }
+      showApp(); setSync("error", shownCache && !loadedOnce ? "Sin conexión · mostrando lo último guardado" : "Sin conexión con la hoja");
+      toast("No pude leer la hoja: " + err.message);
     });
   }
   function showGate(msg) {
@@ -3455,6 +3469,7 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     var viejo = JSON.parse(localStorage.getItem(Q.KEY) || "[]");
     if (MODE === "live" && Array.isArray(viejo)) viejo.forEach(function (o) { if (o && o.k && api[o.m]) Q.ops.push(o); });
   } catch (e) {}
+  showCached();
   load();
   setInterval(function () {
     if (MODE !== "live" || !loadedOnce || !$("gate").hidden) return;
