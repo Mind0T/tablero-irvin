@@ -1325,7 +1325,8 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
   }
 
   /* ------------ cola de cambios ------------
-     Marcar hechos, módulos y pagos, y editar notas, se pinta al instante y se junta en una cola. Cuando pasan
+     Marcar hechos, módulos y pagos, editar notas y, en el tablero, mover / editar / borrar tarjetas se pinta al
+     instante y se junta en una cola. Cuando pasan
      10 s sin cambios nuevos, todo se manda a la hoja en orden. Cada cambio es «pon este valor» (no «invierte»),
      así que repetirlo es inofensivo; por eso la cola también se guarda en el navegador por si lo cierras antes. */
   var Q = { ops: [], timer: null, p: null, cur: null, passing: false, DELAY: 10000, KEY: "irvin.cola" };
@@ -1920,7 +1921,8 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     var t = taskById(id);
     if (!t || t.estado === estado) return;
     t.estado = estado; render();
-    run(api.moveTask(id, estado, me()), id + " → " + ESTADO_LABEL[estado]);
+    qAdd("tm|" + id, "moveTask", [id, estado, me()]);
+    toast(id + " → " + ESTADO_LABEL[estado]);
   }
 
   /* ------------ calendario ------------ */
@@ -2602,6 +2604,13 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     var isNew = !t.id, beforeIds = state.tasks.map(function (x) { return x.id; });
     dlg.close();
     if (t.ambito !== state.ambito) setAmbito(t.ambito);
+    if (!isNew) {
+      var cur = taskById(t.id); if (cur) Object.assign(cur, t);
+      render();
+      qAdd("ts|" + t.id, "saveTask", [t, me()]);
+      toast("Guardado " + t.id);
+      return;
+    }
     run(api.saveTask(t, me()), isNew ? "" : "Guardado " + t.id).then(function (ok) {
       if (!ok || !isNew) return;
       var saved = state.tasks.filter(function (x) { return beforeIds.indexOf(x.id) === -1 && x.titulo === t.titulo; })[0] || t;
@@ -2618,7 +2627,9 @@ body[data-role="reader"] .nota-rz, body[data-role="reader"] .it-drag { display: 
     if (!b.classList.contains("armed")) { b.classList.add("armed"); b.textContent = "¿Seguro? Borrar"; return; }
     var id = $("t_id").value; dlg.close();
     state.tasks = state.tasks.filter(function (x) { return x.id !== id; }); render();
-    run(api.deleteTask(id, me()), "Borrada " + id);
+    Q.ops = Q.ops.filter(function (o) { return o === Q.cur || (o.k !== "tm|" + id && o.k !== "ts|" + id); });
+    qAdd("td|" + id, "deleteTask", [id, me()]);
+    toast("Borrada " + id);
   });
 
   $("btnRecursos").addEventListener("click", function () {
